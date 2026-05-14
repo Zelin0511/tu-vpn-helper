@@ -1,0 +1,16 @@
+# Local runtime configuration
+config.json
+*.log
+*.tmp
+*.bak
+
+# PowerShell artifacts
+*.ps1xml
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Editor folders
+.vscode/
+.idea/
