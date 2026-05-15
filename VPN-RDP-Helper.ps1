@@ -55,10 +55,12 @@ public class VpnHelperWin32 {
 
 $ErrorActionPreference = "Stop"
 
-$appName = "TU Berlin VPN Helper"
+$appName = "VPN and RDP Helper"
 $configDir = Join-Path $env:APPDATA $appName
 $configPath = Join-Path $configDir "config.json"
-$defaultHost = "vpn.tu-berlin.de"
+$rdpPath = Join-Path $configDir "compute-server.rdp"
+$defaultHost = ""
+$defaultRdpHost = ""
 $vpnCliCandidates = @(
     "C:\Program Files (x86)\Cisco\Cisco Secure Client\vpncli.exe",
     "C:\Program Files\Cisco\Cisco Secure Client\vpncli.exe",
@@ -136,6 +138,8 @@ function Load-Config {
             LoginPasswordY = 0.222
             LoginButtonX = 0.67
             LoginButtonY = 0.29
+            RdpHost = $defaultRdpHost
+            RdpUsername = ""
         }
     }
 
@@ -156,6 +160,8 @@ function Load-Config {
             LoginPasswordY = if ($null -ne $config.LoginPasswordY) { [double]$config.LoginPasswordY } else { 0.222 }
             LoginButtonX = if ($null -ne $config.LoginButtonX) { [double]$config.LoginButtonX } else { 0.67 }
             LoginButtonY = if ($null -ne $config.LoginButtonY) { [double]$config.LoginButtonY } else { 0.29 }
+            RdpHost = if ($config.RdpHost) { $config.RdpHost } else { $defaultRdpHost }
+            RdpUsername = if ($config.RdpUsername) { $config.RdpUsername } else { "" }
         }
     }
     catch {
@@ -174,6 +180,8 @@ function Load-Config {
             LoginPasswordY = 0.222
             LoginButtonX = 0.67
             LoginButtonY = 0.29
+            RdpHost = $defaultRdpHost
+            RdpUsername = ""
         }
     }
 }
@@ -205,6 +213,8 @@ function Save-Config {
         LoginPasswordY = $script:LoginPasswordY
         LoginButtonX = $script:LoginButtonX
         LoginButtonY = $script:LoginButtonY
+        RdpHost = $script:RdpHost
+        RdpUsername = $script:RdpUsername
     }
 
     $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
@@ -254,7 +264,7 @@ function Test-IsCiscoLoginTitle {
             $Title -like "*asa-01*" -or
             $Title -match "\u767b\u5f55"
         ) -and
-        ($Title -notlike "*| vpn.tu-berlin.de*")
+        ($Title -notlike "*|*")
     )
 }
 
@@ -538,6 +548,61 @@ function Fill-LoginFields {
     }
 }
 
+function Save-RdpSettings {
+    param(
+        [string]$RdpServer,
+        [string]$Username,
+        [System.Windows.Forms.TextBox]$LogBox
+    )
+
+    $script:RdpHost = $RdpServer
+    $script:RdpUsername = $Username
+
+    try {
+        Save-Config $hostText.Text.Trim() $userText.Text.Trim() $rememberCheck.Checked $passwordText.Text
+        Add-Log $LogBox "Remote Desktop settings saved."
+    }
+    catch {
+        Add-Log $LogBox "Saving Remote Desktop settings failed: $($_.Exception.Message)"
+    }
+}
+
+function Open-RemoteDesktop {
+    param(
+        [string]$RdpServer,
+        [string]$Username,
+        [System.Windows.Forms.TextBox]$LogBox
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RdpServer)) {
+        Add-Log $LogBox "Please enter the Remote Desktop server first."
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $configDir)) {
+        New-Item -ItemType Directory -Path $configDir | Out-Null
+    }
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("full address:s:$RdpServer")
+    $lines.Add("screen mode id:i:2")
+    $lines.Add("use multimon:i:0")
+    $lines.Add("desktopwidth:i:1920")
+    $lines.Add("desktopheight:i:1080")
+    $lines.Add("session bpp:i:32")
+    $lines.Add("prompt for credentials:i:1")
+    $lines.Add("authentication level:i:2")
+    $lines.Add("enablecredsspsupport:i:1")
+
+    if (-not [string]::IsNullOrWhiteSpace($Username)) {
+        $lines.Add("username:s:$Username")
+    }
+
+    $lines | Set-Content -LiteralPath $rdpPath -Encoding ASCII
+    Start-Process -FilePath "mstsc.exe" -ArgumentList "`"$rdpPath`""
+    Add-Log $LogBox "Remote Desktop opened for $RdpServer. Enter the compute-server password in the Windows prompt."
+}
+
 function Start-VpnConnection {
     param(
         [string]$VpnUiPath,
@@ -619,16 +684,18 @@ $script:LoginPasswordX = [double]$config.LoginPasswordX
 $script:LoginPasswordY = [double]$config.LoginPasswordY
 $script:LoginButtonX = [double]$config.LoginButtonX
 $script:LoginButtonY = [double]$config.LoginButtonY
+$script:RdpHost = $config.RdpHost
+$script:RdpUsername = $config.RdpUsername
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $appName
 $form.StartPosition = "CenterScreen"
-$form.Size = New-Object System.Drawing.Size(650, 570)
-$form.MinimumSize = New-Object System.Drawing.Size(630, 550)
+$form.Size = New-Object System.Drawing.Size(650, 700)
+$form.MinimumSize = New-Object System.Drawing.Size(630, 680)
 $form.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 
 $title = New-Object System.Windows.Forms.Label
-$title.Text = "TU Berlin VPN Helper"
+$title.Text = "VPN and RDP Helper"
 $title.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
 $title.AutoSize = $true
 $title.Location = New-Object System.Drawing.Point(24, 22)
@@ -654,7 +721,7 @@ $hostText.Size = New-Object System.Drawing.Size(330, 28)
 $form.Controls.Add($hostText)
 
 $userLabel = New-Object System.Windows.Forms.Label
-$userLabel.Text = "TUB username"
+$userLabel.Text = "VPN username"
 $userLabel.AutoSize = $true
 $userLabel.Location = New-Object System.Drawing.Point(28, 140)
 $form.Controls.Add($userLabel)
@@ -666,7 +733,7 @@ $userText.Size = New-Object System.Drawing.Size(330, 28)
 $form.Controls.Add($userText)
 
 $passwordLabel = New-Object System.Windows.Forms.Label
-$passwordLabel.Text = "TUB password"
+$passwordLabel.Text = "VPN password"
 $passwordLabel.AutoSize = $true
 $passwordLabel.Location = New-Object System.Drawing.Point(28, 180)
 $form.Controls.Add($passwordLabel)
@@ -747,12 +814,55 @@ $calibrationLabel.ForeColor = [System.Drawing.Color]::DimGray
 $calibrationLabel.Location = New-Object System.Drawing.Point(28, 372)
 $form.Controls.Add($calibrationLabel)
 
+$rdpTitle = New-Object System.Windows.Forms.Label
+$rdpTitle.Text = "Remote Desktop"
+$rdpTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+$rdpTitle.AutoSize = $true
+$rdpTitle.Location = New-Object System.Drawing.Point(28, 405)
+$form.Controls.Add($rdpTitle)
+
+$rdpHostLabel = New-Object System.Windows.Forms.Label
+$rdpHostLabel.Text = "RDP server"
+$rdpHostLabel.AutoSize = $true
+$rdpHostLabel.Location = New-Object System.Drawing.Point(28, 442)
+$form.Controls.Add($rdpHostLabel)
+
+$rdpHostText = New-Object System.Windows.Forms.TextBox
+$rdpHostText.Text = $config.RdpHost
+$rdpHostText.Location = New-Object System.Drawing.Point(155, 438)
+$rdpHostText.Size = New-Object System.Drawing.Size(330, 28)
+$form.Controls.Add($rdpHostText)
+
+$rdpUserLabel = New-Object System.Windows.Forms.Label
+$rdpUserLabel.Text = "RDP username"
+$rdpUserLabel.AutoSize = $true
+$rdpUserLabel.Location = New-Object System.Drawing.Point(28, 482)
+$form.Controls.Add($rdpUserLabel)
+
+$rdpUserText = New-Object System.Windows.Forms.TextBox
+$rdpUserText.Text = $config.RdpUsername
+$rdpUserText.Location = New-Object System.Drawing.Point(155, 478)
+$rdpUserText.Size = New-Object System.Drawing.Size(330, 28)
+$form.Controls.Add($rdpUserText)
+
+$saveRdpButton = New-Object System.Windows.Forms.Button
+$saveRdpButton.Text = "Save RDP"
+$saveRdpButton.Location = New-Object System.Drawing.Point(155, 520)
+$saveRdpButton.Size = New-Object System.Drawing.Size(100, 34)
+$form.Controls.Add($saveRdpButton)
+
+$openRdpButton = New-Object System.Windows.Forms.Button
+$openRdpButton.Text = "Open RDP"
+$openRdpButton.Location = New-Object System.Drawing.Point(270, 520)
+$openRdpButton.Size = New-Object System.Drawing.Size(100, 34)
+$form.Controls.Add($openRdpButton)
+
 $statusBox = New-Object System.Windows.Forms.TextBox
 $statusBox.Multiline = $true
 $statusBox.ReadOnly = $true
 $statusBox.ScrollBars = "Vertical"
-$statusBox.Location = New-Object System.Drawing.Point(28, 400)
-$statusBox.Size = New-Object System.Drawing.Size(560, 98)
+$statusBox.Location = New-Object System.Drawing.Point(28, 575)
+$statusBox.Size = New-Object System.Drawing.Size(560, 58)
 $statusBox.Anchor = "Left,Right,Bottom"
 $form.Controls.Add($statusBox)
 
@@ -783,6 +893,15 @@ $clearButton.Add_Click({
     catch {
         Add-Log $statusBox "Clear failed: $($_.Exception.Message)"
     }
+})
+
+$saveRdpButton.Add_Click({
+    Save-RdpSettings $rdpHostText.Text.Trim() $rdpUserText.Text.Trim() $statusBox
+})
+
+$openRdpButton.Add_Click({
+    Save-RdpSettings $rdpHostText.Text.Trim() $rdpUserText.Text.Trim() $statusBox
+    Open-RemoteDesktop $rdpHostText.Text.Trim() $rdpUserText.Text.Trim() $statusBox
 })
 
 $calibrateAddressButton.Add_Click({
@@ -850,11 +969,11 @@ $fillButton.Add_Click({
     $password = $passwordText.Text
 
     if ([string]::IsNullOrWhiteSpace($username)) {
-        Add-Log $statusBox "Please enter the TUB username first."
+        Add-Log $statusBox "Please enter the VPN username first."
         return
     }
     if ([string]::IsNullOrEmpty($password)) {
-        Add-Log $statusBox "Please enter the TUB password first."
+        Add-Log $statusBox "Please enter the VPN password first."
         return
     }
 
@@ -879,11 +998,11 @@ $connectButton.Add_Click({
         return
     }
     if ([string]::IsNullOrWhiteSpace($username)) {
-        Add-Log $statusBox "Please enter the TUB username first."
+        Add-Log $statusBox "Please enter the VPN username first."
         return
     }
     if ([string]::IsNullOrEmpty($password)) {
-        Add-Log $statusBox "Please enter the TUB password first."
+        Add-Log $statusBox "Please enter the VPN password first."
         return
     }
 
